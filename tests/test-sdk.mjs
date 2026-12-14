@@ -1466,6 +1466,32 @@ await test("api: fallback chat HTML escapes model output (R12)", async () => {
     assert.ok(calls[0].url.endsWith("/ttrpg-gm/notes/brief"));
   });
 
+  // FND-20261212-853: an unusable model reply is refunded and answered 502 with a constant body
+  // (OUTPUT_UNUSABLE_REST_BODY, src/engine/billing/refund_fence.py); the GM reads why and that nothing was charged.
+  await test("notes: a 502 output_unusable tells the GM nothing was charged and to retry (check and brief)", async () => {
+    const msg = "The model's reply could not be used; nothing was charged. Retry shortly.";
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 502,
+      statusText: "Bad Gateway",
+      json: async () => ({
+        error: msg,
+        code: "service_unavailable",
+        request_id: null,
+        detail: { code: "output_unusable", message: msg },
+        message: "A required backing service (database, LLM provider, etc.) is temporarily unavailable. Retry after a short delay.",
+        doc_url: "https://docs.kitefrost.ai/errors/service_unavailable",
+        feedback_id: null,
+      }),
+    });
+    for (const run of [notes.checkNotes, notes.sessionBrief]) {
+      await assert.rejects(
+        run({ journals: [journal("Log", [page("S1", "<p>x</p>")])] }),
+        (e) => e.message.includes("502") && e.message.includes(msg),
+      );
+    }
+  });
+
   await test("notes: an unsafe API URL is refused before the journal is sent", async () => {
     calls.length = 0;
     game.settings.set(MODULE_ID, "apiUrl", "http://api.kitefrost.ai");
